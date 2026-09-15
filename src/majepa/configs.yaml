@@ -261,6 +261,7 @@ defaults:
     isolate_report_rng: true
     replay_stream_mode: prefetch  # snapshot_prefetch: deterministic eager batch reads
     replay_trace_batches: 0  # Optional initial host-batch fingerprints
+    replay_startup_behavior_min_starts: 4  # Opt-in snapshot_staggered recovery experiment
     log_every: 120
     ppo_start_step: 5000
     report_batches: 1

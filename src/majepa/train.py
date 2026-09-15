@@ -137,14 +137,20 @@ def train(make_agent, make_replay, make_env, make_stream, make_logger, args):
             "together"
         )
 
+    replay_stream_mode = str(getattr(args, "replay_stream_mode", "prefetch"))
+    staggered_replay = replay_stream_mode == "snapshot_staggered"
     train_source = make_stream(replay, "train_world" if dual_view else "train")
     report_source = make_stream(replay, "report")
+    behavior_source = None
     if dual_view:
-        train_source = _with_prefixed_batch(
-            train_source,
-            make_stream(replay, "train_behavior"),
-            "_behavior_replay/",
-        )
+        if staggered_replay:
+            behavior_source = make_stream(replay, "train_behavior")
+        else:
+            train_source = _with_prefixed_batch(
+                train_source,
+                make_stream(replay, "train_behavior"),
+                "_behavior_replay/",
+            )
         # JAX requires every advertised input space for report compilation as
         # well. TeamAxisAdapter.report strips this transport-only copy, so the
         # primary report batch and metrics retain their prior semantics.
@@ -153,9 +159,8 @@ def train(make_agent, make_replay, make_env, make_stream, make_logger, args):
             make_stream(replay, "report"),
             "_behavior_replay/",
         )
-    replay_stream_mode = str(getattr(args, "replay_stream_mode", "prefetch"))
-    snapshot_replay = replay_stream_mode == "snapshot_prefetch"
-    if replay_stream_mode not in {"prefetch", "snapshot_prefetch"}:
+    snapshot_replay = replay_stream_mode in {"snapshot_prefetch", "snapshot_staggered"}
+    if replay_stream_mode not in {"prefetch", "snapshot_prefetch", "snapshot_staggered"}:
         raise ValueError(f"Unknown replay stream mode: {replay_stream_mode}")
     if snapshot_replay:
         from .streams import (
@@ -172,6 +177,9 @@ def train(make_agent, make_replay, make_env, make_stream, make_logger, args):
         trace = ReplaySnapshotTrace(logdir / "replay_snapshots.jsonl", trace_limit)
         stream_train = ReplaySnapshotStream(
             agent, train_source, trace if trace_limit else None,
+            behavior_source=behavior_source,
+            startup_behavior_min_starts=(
+                int(args.replay_startup_behavior_min_starts) if staggered_replay else 1),
         )
         stream_report = iter(synchronous_report_stream(agent, report_source))
     elif bool(getattr(args, "isolate_report_rng", False)):
@@ -197,7 +205,7 @@ def train(make_agent, make_replay, make_env, make_stream, make_logger, args):
         # independent of background-thread scheduling. This does not train the
         # model early or change the 5k prefill/update budget.
         if snapshot_replay and len(replay):
-            stream_train.prime(current_step)
+            stream_train.prime(current_step, eligible_starts=len(replay))
         # Do not call Ratio before replay eligibility. This prevents prefill
         # collection from creating a learner-update backlog.
         if len(replay) < minimum_replay_size or current_step < world_model_start_step:

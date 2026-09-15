@@ -63,3 +63,45 @@ with separate report sampling. It rejects training resumption: selector RNG,
 pending replay batch, collector/environment state and stream position are not
 fully restored by existing checkpoints. Evaluation of a checkpoint is unaffected.
 The legacy mode remains available for the reference and historical comparisons.
+
+## Performance audit, 2026-09-15
+
+The eager paired candidate repeated seed0 exactly through all805 training episode
+records, ten curve evaluations and100 final evaluation episodes. However, its
+three unique seeds scored60/47/47%, compared with the historical63/69/79%.
+It passes that repeatability check but has not met the performance requirement.
+
+The first logged world-model losses and world reward means match the historical
+runs. The behavior reward means do not. Reconstructing the first behavior batch
+from preserved replay rewards and the actual seeded uniform selector gives a
+unique constant-buffer-size match among1..128 eligible starts:
+
+| Historical seed | Eligible starts | Collection record | Logged behavior reward mean |
+|---|---:|---:|---:|
+|0|7|262|0.0862438753|
+|1|4|259|0.0805999264|
+|2|4|259|0.1012369916|
+
+These reconstructions also exactly match the logged mean/median/95th-percentile
+behavior sample ages over the first48 reads when subsequent batches are read
+at5000 and5008. Reward means agree within float32 reduction roundoff. This is
+evidence for that historical execution order, not a saved complete batch trace.
+
+The previous candidate samples both first views at256, when there is only one
+eligible start. NumPy's integer generator does not consume randomness for
+integers(0,1). Thus, the change also shifts the behavior selector's subsequent
+random state relative to startup draws with multiple choices. It is not merely
+a difference in the first observation window.
+
+The opt-in `snapshot_staggered` recovery experiment reads the first world batch
+at the first eligible window, and the first behavior batch when
+`run.replay_startup_behavior_min_starts=4`. Both remain owned snapshots until
+training begins at5000. Later reads follow the same deterministic one-batch-lag
+contract. The rule does not branch on map, reward or seed; it is an explicitly
+tested startup contract, not a promoted default or a claim of performance recovery.
+Tests verify its batch/seed parity with the actual Prefetch transport constrained
+to this ordering, and independence from added delays. The initial GPU trial
+repeats seed2 twice against the historical79% result, with entropy0.003 and all
+model/loss/optimizer settings unchanged. It must recover performance as well as
+repeatability before adoption. The historical seed0 startup differs, so these
+two runs alone cannot establish reproduction of the old three-seed mean.

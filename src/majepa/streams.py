@@ -33,17 +33,42 @@ class ReplaySnapshotStream:
     Replay.sample owns its returned arrays; device transfer can remain async.
     """
 
-    def __init__(self, agent, source, on_snapshot=None):
+    def __init__(self, agent, source, on_snapshot=None, *, behavior_source=None,
+                 startup_behavior_min_starts=1):
         self.agent = agent
         self.source = iter(source)
+        self.behavior_source = iter(behavior_source) if behavior_source is not None else None
+        self.startup_behavior_min_starts = int(startup_behavior_min_starts)
+        if self.startup_behavior_min_starts < 1:
+            raise ValueError("Startup behavior eligibility must be positive")
+        if self.startup_behavior_min_starts != 1 and self.behavior_source is None:
+            raise ValueError("Staggered startup requires separate replay views")
+        self.startup_world = None
+        self.startup_complete = False
         self.pending = None
         self.sampled_at = None
         self.on_snapshot = on_snapshot
 
-    def prime(self, environment_step):
+    def prime(self, environment_step, eligible_starts=None):
         if self.pending is not None:
             return False
-        data = next(self.source)
+        if self.behavior_source is not None and not self.startup_complete:
+            if eligible_starts is None:
+                raise ValueError("First staggered read requires replay eligibility")
+            if self.startup_world is None:
+                self.startup_world = next(self.source)
+            if eligible_starts < self.startup_behavior_min_starts:
+                return False
+            data, self.startup_world = self.startup_world, None
+        else:
+            data = next(self.source)
+        if self.behavior_source is not None:
+            other = next(self.behavior_source)
+            if data['is_first'].shape != other['is_first'].shape:
+                raise ValueError("Replay view shapes differ")
+            data = {**data, **{f'_behavior_replay/{key}': value
+                              for key, value in other.items()}}
+        self.startup_complete = True
         index = int(self.agent.n_batches)
         if self.on_snapshot is not None:
             self.on_snapshot(index, int(environment_step), data)

@@ -172,3 +172,76 @@ def test_matches_actual_legacy_transport_with_serialized_prefetch_reads():
         legacy.worker.kill(timeout=0)
         legacy.requests.release()
         legacy.worker.join(timeout=5)
+
+
+def test_staggered_start_matches_legacy_reads_and_survives_delays():
+    """Reproduce the inferred historical seed2 startup, without a live race."""
+    import threading
+    from embodied.jax.agent import Agent as JaxAgent
+
+    def execute(with_delays):
+        replay, agent = Replay(), Agent()
+        def source(mode):
+            return embodied.streams.Consec(
+                embodied.streams.Stateless(lambda: replay.sample(16, mode)),
+                length=64, consec=1, prefix=192, strict=True, contiguous=True)
+        stream = ReplaySnapshotStream(
+            agent, source('train_world'), behavior_source=source('train_behavior'),
+            startup_behavior_min_starts=4)
+        replay.populate(256)
+        assert not stream.prime(256, eligible_starts=len(replay))
+        assert replay.reads == [('train_world', 256, 1)]
+        assert int(agent.n_batches) == 0
+        for step in [257, 258, 259]:
+            replay.populate(step)
+            if with_delays:
+                time.sleep(0.001)
+            ready = stream.prime(step, eligible_starts=len(replay))
+            assert ready == (step == 259)
+        assert replay.reads == [('train_world', 256, 1), ('train_behavior', 259, 4)]
+        batches = []
+        for update in range(3):
+            step = 5000 + 8 * update
+            replay.populate(step)
+            batch, _ = stream.take(step)
+            if update == 0:
+                np.testing.assert_array_equal(np.asarray(batch['observation'])[:, 0, 0], 0)
+                np.testing.assert_array_equal(
+                    np.asarray(batch['_behavior_replay/observation'])[:, 0, 0],
+                    [3, 0, 0, 0, 0, 3, 3, 2, 0, 0, 1, 1, 2, 1, 1, 0])
+            batches.append((replay_batch_fingerprints(batch), np.asarray(batch['seed']).tolist()))
+        return batches
+
+    fixed = execute(False)
+    assert fixed == execute(True)
+    replay, agent = Replay(), Agent()
+    blocked, release = threading.Event(), threading.Event()
+    def world():
+        yield replay.sample(16, 'train_world')
+        while True:
+            yield replay.sample(16, 'train_world')
+    def behavior():
+        blocked.set()
+        assert release.wait(5)
+        while True:
+            yield replay.sample(16, 'train_behavior')
+    def wrapped(source):
+        return embodied.streams.Consec(source, length=64, consec=1,
+                                       prefix=192, strict=True, contiguous=True)
+    replay.populate(256)
+    old = iter(JaxAgent.stream(agent, _with_prefixed_batch(
+        wrapped(world()), wrapped(behavior()), '_behavior_replay/')))
+    try:
+        assert blocked.wait(5)
+        replay.populate(259)
+        release.set()
+        current, _ = old.queue.get(timeout=5)
+        for update in range(3):
+            assert fixed[update] == (replay_batch_fingerprints(current), np.asarray(current['seed']).tolist())
+            replay.populate(5000 + 8 * update)
+            old.requests.release()
+            current, _ = old.queue.get(timeout=5)
+    finally:
+        old.worker.kill(timeout=0)
+        old.requests.release()
+        old.worker.join(timeout=5)
