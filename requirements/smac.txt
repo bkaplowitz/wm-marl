@@ -1,0 +1,6 @@
+numpy==1.26.4
+protobuf==3.20.3
+pysc2==4.0.0
+s2clientprotocol==5.0.14.93333.0
+smac @ git+https://github.com/oxwhirl/smac.git
+smacv2 @ git+https://github.com/oxwhirl/smacv2.git

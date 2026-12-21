@@ -1,1 +1,1 @@
-"""Decoder-free JEPA world models with imagined multi-agent PPO."""
+"""MA-JEPA. Decentralized policies trained in a predictive world model."""

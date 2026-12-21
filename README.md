@@ -1,151 +1,101 @@
 # MA-JEPA
 
-Decoder-free multi-agent world modelling with a shared decentralized actor and
-PPO on imagined team trajectories. `clean_jepa` contains a cleaned implementation
-of the selected deployed reference, with settings pinned through September 14,
-2026 and a checkpoint-based evaluation entry point.
+A shared local policy learns in a PyTorch world model that predicts each agent’s next observation embedding from the team's histories and actions. Policy exports contain named PyTorch parameters and use a different format from earlier JAX exports.
 
-The maintained model has a local encoder and history for each agent, a shared
-joint JEPA predictor during training, and a centralized critic. It learns future
-embeddings and aligns the resulting local posterior distributions. There is no
-observation decoder or learned teammate-belief module.
+## Learner
 
-See [architecture](docs/architecture.md), [September 12 research notes](docs/research-notes.md),
-and [source provenance and validation](docs/provenance.md).
+Use Python 3.11 on Linux or macOS. For NVIDIA GPUs use the CUDA build of PyTorch 2.6.0.
 
-## Install
+```sh
+uv venv --python 3.11
+source .venv/bin/activate
+uv pip install -e '.[dev]'
+python -m pytest -q
+```
 
-Use Python 3.11. Run these commands from the repository root:
+## Simulators
 
-```bash
-git submodule update --init --recursive
-uv sync --locked --extra dev --extra smac --extra cuda12
-export PYTHONPATH="$PWD/external/dreamerv3${PYTHONPATH:+:$PYTHONPATH}"
+The CPU workers use a separate interpreter so their dependencies stay isolated from PyTorch.
+The training examples use A10 with one-step replay weighting, eight workers, EMA targets, shared attention and SIGReg.
+For [SMAC](https://github.com/oxwhirl/smac) and [SMACv2](https://github.com/oxwhirl/smacv2), install StarCraft II 4.10.0 and both map packs first. The two upstream Python packages track their default branches.
+
+```sh
+uv venv --python 3.11 .venv-smac
+uv pip install --python .venv-smac/bin/python -r requirements/smac.txt
 export SC2PATH=/path/to/StarCraftII
+export MAJEPA_ENV_PYTHON="$PWD/.venv-smac/bin/python"
+majepa-train --map 2s3z --seed 0 --steps 105000 --root runs/2s3z-0 \
+  --workers 8 --prediction ema --dyn-weight 1.0 --rep-weight 0.1 --replay-weighting one_step
+majepa-train --map protoss_5_vs_5 --seed 0 --steps 405000 --root runs/protoss-0 \
+  --workers 8 --prediction ema --dyn-weight 1.0 --rep-weight 0.1 --replay-weighting one_step
 ```
 
-Install StarCraft II and the SMAC maps separately, following the
-[SMAC instructions](https://github.com/oxwhirl/smac#installation).
-`external/dreamerv3` supplies the pinned Embodied/JAX runtime; its algorithms are
-not alternative first-party learners. Keep this checkout and `PYTHONPATH` when
-using either command-line entry point. CPU development needs only `--extra dev`;
-CUDA training also requires a compatible NVIDIA driver.
+For [Melting Pot](https://github.com/google-deepmind/meltingpot) use `coop_mining` or `commons_harvest__open`.
 
-## Train
-
-The reference profile is WM4096, 32 categorical variables with 64 classes each,
-actor 3 × 512, and both local and joint world-model LRs `1e-4`. It uses BPTT2,
-imagination horizon 5, actor/critic LRs `3e-5`, PPO clipping 0.2, and fixed entropy
-coefficient 0.003. Dense posterior alignment is weighted 0.05 and action margin
-0.1. WM replay mixes 50% uniform and 50% recent samples; imagination roots are
-independently uniform. The original background replay sampling is retained.
-
-```bash
-uv run --no-sync majepa-train \
-  --configs reference \
-  --task smac_2s3z \
-  --agent.num_agents 5 \
-  --seed 0 \
-  --logdir ./runs/reference-2s3z-seed0
+```sh
+uv venv --python 3.11 .venv-mp
+uv pip install --python .venv-mp/bin/python -r requirements/meltingpot.txt
+export MAJEPA_ENV_PYTHON="$PWD/.venv-mp/bin/python"
+majepa-train --map coop_mining --seed 0 --steps 405000 --root runs/mining-0 \
+  --workers 8 --prediction ema --dyn-weight 1.0 --rep-weight 0.1 --replay-weighting one_step
+majepa-evaluate runs/mining-0/policy.npz --episodes 100
 ```
 
-For `3s_vs_4z`, use `--task smac_3s_vs_4z --agent.num_agents 3`.
-Use a fresh log directory for each independent run. The training runtime resumes
-an existing checkpoint when reusing a training directory.
+Adam uses epsilon `1e-5` for the world model and `1e-8` for both actor and critic.
 
-| Profile | Local deterministic width | Local and joint WM LR |
-| --- | ---: | ---: |
-| `reference` | 4096 | `1e-4` |
-| `wm_lr15e5` | 4096 | `1.5e-4` |
-| `wm2048` | 2048 | `1e-4` |
-| `wm2048_lr15e5` | 2048 | `1.5e-4` |
+For the attention comparison use `--workers 8 --seed 0 --bf16` on 2s3z. Add `--separate-attention` to give reward, termination and availability their own copy of the joint predictor’s attention layers. Both paths receive the same action-conditioned inputs and live-agent mask. The initial weights match, then each copy trains on its own losses. The default shares attention.
 
-These profiles retain the same 64 latent classes, actor, critic, loss weights,
-and data budget. They are separate experiments; smaller width or higher LR is
-not automatically promoted into the reference profile.
+## Precision
 
-The default budget is 50,000 driver records including a 5,000-record replay
-prefill, with one collection environment. Curve evaluations use 32 greedy
-held-out episodes every 5,000 records. The driver clock includes reset records;
-log `counters/environment_steps` as well when comparing sample budgets.
-A 200k experiment uses `--run.steps 200000`; prefill remains explicitly 5k.
-Checkpoint saving follows the successful seed-2 run: every 5,000 wall-clock
-seconds and at training completion, without saving a checkpoint at every curve
-evaluation. The latest checkpoint is retained.
+Training uses BF16 autocast on CUDA GPUs with native support and FP32 otherwise. Select one of `--bf16`, `--fp32` or `--tf32` to override this. The run config and exported policy record the training mode. BF16 covers collection, replay, imagination and each PPO forward pass. Evaluation always uses the FP32 policy for both BF16 and FP32 runs.
 
-On the original deployed source, this configuration produced final 2s3z win rates
-of **63%, 69%, and 79%** for seeds 0, 1, and 2: a **70.3% mean** at 50k records,
-using 100 evaluation episodes per seed. [Seeds 0/1](https://wandb.ai/osaze-obahor/majepa-ppo-treatments/groups/ma-jepa-actor512-wm4096-wmlr1e4-20260912)
-and [seed 2](https://wandb.ai/osaze-obahor/majepa-ppo-treatments/runs/st14-wm1e4-2s3z-s2-final100).
-This is the selected reference, not a claim of the best setting on every map.
-The new entropy-annealing experiment is not enabled in this branch's defaults.
+The recurrent state, log probabilities, embedding penalties, final reward and value projections, return targets and importance ratios stay in FP32. The learner keeps FP32 parameters and Adam state. Each replay pass reuses recurrent weight casts with FP32 gradient accumulation. Imagined states are stored once in the actor and critic input precision for all PPO epochs.
 
-The seed controls model, action, environment and replay RNGs. Asynchronous replay
-can still read different buffer contents depending on scheduling, so the same
-seed does not guarantee an identical training trajectory or win rate. Neither
-the reverted synchronous-sampling intervention nor the draft seed changes are
-included. These results belong to the deployed source; see the cleanup parity
-checks and their limits in [provenance](docs/provenance.md).
+On CUDA, the first SIGReg backward pass compiles a fused FP32 kernel during warmup. When the compiler is unavailable the learner uses the equivalent PyTorch operations. Both paths use the same projections and reductions.
 
-Configuration flags use dotted names from
-[src/majepa/configs.yaml](src/majepa/configs.yaml). For example:
+## Prediction and state consistency
 
-```bash
-uv run --no-sync majepa-train --configs reference \
-  --agent.opt.lr 0.0001 \
-  --agent.marl.ctde.opt.lr 0.00015 \
-  --agent.ppo.actor_lr 0.00003 \
-  --agent.ppo.critic_lr 0.00003 \
-  --logdir ./runs/separate-world-rates-seed0
-```
+`--prediction hybrid` keeps the original EMA cosine and online Huber losses. Choose `ema` for MSE against the frozen moving average, `detached` for MSE against the current encoder with the target gradient stopped, or `joint` for gradients through both sides. The latter two reuse the online embeddings and skip the EMA network.
 
-Local JSON logs are enabled by default. For W&B, authenticate using `wandb login`,
-set `WANDB_ENTITY`, `WANDB_PROJECT`, and optionally `WANDB_RUN_GROUP`, then add
-`--logger.outputs jsonl wandb`. The resolved configuration is saved locally and
-sent to W&B. Use distinct `WANDB_RUN_ID` / `WANDB_NAME` values for each training
-and evaluation process, or leave them unset.
+`--dyn-weight` and `--rep-weight` scale the prior and posterior gradients of the same KL after a one-nat floor on the sum across factors. Defaults are 1 / factors and 0.1. Equal weights give one jointly differentiated KL. Set both to zero to omit it. `kl_active` measures the fraction of valid active transitions above the floor.
 
-## Evaluate the final checkpoint
+`--deterministic-mask` thresholds predicted SMAC action availability at 0.5 during imagination. Replay roots and execution use the actual legal actions.
 
-```bash
-uv run --no-sync majepa-evaluate ./runs/reference-2s3z-seed0
-```
+`--imagine-from-burn-in` also starts imagined rollouts from valid burn-in rows. With the default four-step burn-in, this gives 67 candidate starts per window instead of 63. Replay losses still exclude the first four rows.
 
-This uses the saved training configuration and the latest complete checkpoint,
-100 greedy episodes, up to four evaluation environments, and worker seed offset
-100,000. Results go to `final100/evaluation_summary.json` and
-`final100/evaluation_episodes.jsonl`, plus the configured loggers. Existing output
-is not overwritten. Use `--output-dir` for a separate evaluation.
+`--two-step` with `--prediction ema` averages the one- and two-step embedding errors. The second prediction uses the state inferred from the first prediction and the next recorded joint action. Both transitions must be valid, with the agent alive at each departure. The KL terms remain one-step.
 
-The final checkpoint is evaluated rather than selecting the best training-curve
-point. `--episodes`, `--envs`, and `--seed-offset` can override the protocol.
+`--replay-weighting` affects only the real-return value loss. All modes use the same multi-step targets and PPO updates. Select replay samples independently with `--replay-sampling window` (default) or `episode`.
 
-## Code layout
+- `cumulative` (A10 default) multiplies joint policy ratios up to the episode or window boundary and caps the product at four.
+- `uniform` gives each valid transition weight one, with no correction for older policies.
+- `one_step` uses the joint ratio for the current transition only. It caps the ratio at four, then normalizes weights to a mean of one across valid team transitions in the batch. This matches the total weight of `uniform`. Individual normalized weights can exceed four.
 
-```text
-src/majepa/main.py          configuration, environments, logging, entry points
-src/majepa/agent.py         shared local modules and state
-src/majepa/marl/            team axes, joint simulator, centralized critic
-src/majepa/models/          encoder, JEPA predictors, heads, latent distributions
-src/majepa/world_model/     causal local transformer and posterior
-src/majepa/training/        representation, self-fed learning, PPO, optimizers
-src/majepa/replay.py        independent world-model and behavior replay views
-src/majepa/train.py         collection, learner scheduling, checkpoints
-src/majepa/evaluation.py    training-curve and final evaluation protocols
-tests/                     focused algorithm and runtime correctness checks
-```
+## Embedding regularization
 
-Standard model, PPO, availability, and outcome metrics remain available. One-off
-experiment launchers, remote queues, archived treatments, and standalone diagnostic
-programs are outside this branch. Existing experiment data remains in W&B and the
-original checkouts.
+`--regularizer` selects a training penalty on live online embeddings, pooled separately per agent after burn-in. The run config and exported policy record the method and weight. Logs include the weighted term `regularization` and the mean within-agent feature standard deviation `embedding_std`.
 
-## Check
+| Training flags | Weight | Penalty |
+|---|---:|---|
+| `--regularizer sigreg` | 0.05 | Original [SIGReg](https://arxiv.org/abs/2511.08544) |
+| `--regularizer sigreg --reg-weight 0.002` | 0.002 | Reduced SIGReg |
+| `--regularizer svreg` | 4.36 | [Sliced variance floor](https://arxiv.org/abs/2611.35007) |
+| `--regularizer vcreg` | 0.51 | [VICReg](https://github.com/facebookresearch/vicreg) variance and covariance only, weighted 25 to 1 |
+| `--regularizer visreg` | 1.88 | [VISReg](https://github.com/altoslabs/visreg) center, scale and projected quantiles |
+| `--regularizer tcsigreg` | 0.09 | [Temporally centered SIGReg](https://arxiv.org/abs/2607.26924) on complete four-step windows within an episode |
+| `--regularizer disreg` | 1.0 | [DISReg](https://arxiv.org/abs/2609.23881) adapted to SMAC vectors with a training-only difference encoder and predictor |
+| `--regularizer none` | 0 | No explicit embedding penalty |
 
-```bash
-uv run --no-sync pytest -q
-uv run --no-sync ruff check src tests
-uv run --no-sync ruff format --check src tests
-```
+The original SIGReg, SVReg, VCReg and VISReg weights were calibrated on nine SMACv2 replay batches (three per race, seed 0, 16 sequences × 64 learning rows). The TC-SIGReg and DISReg defaults are starting values. Use `--reg-weight` to match encoder gradient norms on the same batches for a new comparison. DISReg applies this multiplier to the whole penalty, preserving the 0.25, 0.5 and 2 relative weights on static SIGReg, difference prediction and difference SIGReg. SIGReg scales each agent's discrepancy by its live sample count.
 
-MIT. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
+## Runs
+
+- `--smoke` runs 16 physical steps, one full-width update on a short sequence and a policy export. Use a fresh output directory per run.
+- Standard training counts physical transitions including 5,000 warm-up steps. The runner finishes the current worker batch and logs the actual count. It evaluates 32 episodes every 5,000 steps and 100 at the end. Results are win fractions for SMAC and summed team returns for Melting Pot.
+- The run directory contains `config.json`, `metrics.jsonl` and the final inference checkpoint `policy.npz`. For optional logging install the `tracking` extra and pass `--wandb-project NAME`.
+- The CUDA learner uses fused Adam and captures the full update after three ordinary training updates. Pass `--no-graphs` for eager execution. CPU runs always use eager execution. Check `graph_active` at learner update 5 to verify capture.
+- The CLI enforces deterministic PyTorch algorithms with separate simulator, replay, policy, learner and evaluation RNG streams. Keep precision, GPU type, worker count and software fixed. Different devices or versions can produce different trajectories.
+- Run `python -m pytest tests/test_device_parity.py` to compare a fixed predictor update against CPU and check six seeded eager and captured updates, including optimizer states, in both FP32 and BF16 where supported.
+- Native Melting Pot can vary with the same seed. `--ordered-lua` sorts iteration over avatars, spawn groups and equal-priority updates in a private temporary copy. This simulator variant is recorded in the checkpoint and reused for evaluation. Report its results separately.
+
+The recurrent model and actor–critic training adapt [DMAWM](https://github.com/DiXue98/DMAWM) under its [MIT license](src/majepa/LICENSE.dmawm).

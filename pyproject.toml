@@ -1,70 +1,38 @@
 [build-system]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
-requires = ["setuptools>=69", "wheel"]
 
 [project]
-dependencies = [
-  "chex==0.1.90",
-  "einops",
-  "elements==3.22.0",
-  "granular==0.23.1",
-  "jax==0.4.36",
-  "ninjax==3.6.3",
-  "numpy==1.26.4",
-  "optax==0.2.5",
-  "portal==3.8.1",
-  "ruamel.yaml",
-  "scope==0.7.1",
-  "wandb==0.25.0",
-]
-description = "MA-JEPA: decoder-free JEPA world models for multi-agent RL."
-license = "MIT"
 name = "majepa"
-readme = "README.md"
+version = "0.4.0"
+description = "Joint embedding prediction for multi-agent reinforcement learning"
 requires-python = ">=3.11,<3.12"
-version = "0.2.0"
+license = "MIT"
+license-files = ["LICENSE", "src/majepa/LICENSE.dmawm"]
+dependencies = [
+  "torch==2.6.0",
+  "numpy>=1.26.4,<2.2",
+]
 
 [project.optional-dependencies]
-cuda12 = ["jax[cuda12]==0.4.36"]
-dev = [
-  "jaxlib==0.4.36",
-  "pre-commit>=4.6",
-  "pytest>=8",
-  "ruff==0.15.18",
-]
-smac = [
-  "protobuf==3.20.3",
-  "s2clientprotocol==5.0.14.93333.0",
-  "smac @ git+https://github.com/oxwhirl/smac.git@d6aab33f76abc3849c50463a8592a84f59a5ef84",
-]
+tracking = ["wandb>=0.18.3,<=0.25.0"]
+dev = ["pytest>=8", "ruff"]
 
 [project.scripts]
-majepa-train = "majepa.scripts.train:main"
-majepa-evaluate = "majepa.scripts.evaluate:main"
+majepa-train = "majepa.cli:train"
+majepa-evaluate = "majepa.cli:evaluate"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-
-[tool.setuptools.package-data]
-"majepa" = ["LICENSE", "configs.yaml"]
+include = ["majepa*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src", "external/dreamerv3"]
-
-[tool.basedpyright]
-exclude = [".venv"]
+pythonpath = ["src"]
 
 [tool.ruff]
-exclude = ["external"]
-indent-width = 4
-line-length = 88
+line-length = 96
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
-
-[tool.ruff.format]
-indent-style = "space"
-line-ending = "lf"
-quote-style = "double"
+select = ["E4", "E7", "E9", "F", "I"]

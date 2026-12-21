@@ -1,1 +1,1 @@
-"""Training, policy, replay, and reporting components for MA-JEPA."""
+"""Learning from replay and imagination."""
