@@ -103,4 +103,6 @@ The original SIGReg, SVReg, VCReg and VISReg weights were calibrated on nine SMA
 - Run `python -m pytest tests/test_device_parity.py` to compare a fixed predictor update against CPU and check six seeded eager and captured updates, including optimizer states, in both FP32 and BF16 where supported.
 - Native Melting Pot can vary with the same seed. `--ordered-lua` sorts iteration over avatars, spawn groups and equal-priority updates in a private temporary copy. This simulator variant is recorded in the checkpoint and reused for evaluation. Report its results separately.
 
-The recurrent model and actor–critic training adapt [DMAWM](https://github.com/DiXue98/DMAWM) under its [MIT license](src/majepa/LICENSE.dmawm).
+## License and attribution
+
+MA-JEPA uses the [MIT license](LICENSE). An earlier PyTorch prototype included code from [DMAWM](https://github.com/DiXue98/DMAWM/tree/2acaaeb82805b55d275e3ce08ac8f713ec9afbb2) (Copyright (c) 2026 Di Xue) under the same MIT terms. The current package has no DMAWM dependency.

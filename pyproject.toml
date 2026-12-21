@@ -6,9 +6,10 @@ build-backend = "setuptools.build_meta"
 name = "majepa"
 version = "0.4.0"
 description = "Joint embedding prediction for multi-agent reinforcement learning"
+readme = "README.md"
 requires-python = ">=3.11,<3.12"
 license = "MIT"
-license-files = ["LICENSE", "src/majepa/LICENSE.dmawm"]
+license-files = ["LICENSE"]
 dependencies = [
   "torch==2.6.0",
   "numpy>=1.26.4,<2.2",
