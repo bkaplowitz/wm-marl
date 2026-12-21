@@ -14,5 +14,12 @@ artifacts/
 wandb/
 logs/
 *.ckpt
+*.pt
+*.pth
+*.safetensors
 *.npz
 *.npy
+uv.lock
+.venv-*/
+.specstory/
+.serena/
