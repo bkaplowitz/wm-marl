@@ -131,6 +131,7 @@ def train(args, c, *, probe=None):
     generator = torch.Generator(device=dev).manual_seed(seeds(seed, 11, 1)[0])
     worker_seeds = seeds(seed, 12, workers)
     run = None
+    exit_code = 1
     root.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
     eval_time = 0.0
@@ -238,12 +239,14 @@ def train(args, c, *, probe=None):
                         vals = torch.stack(list(metrics.values())).tolist()
                         log(graph_active=learner.graph is not None, **dict(zip(metrics, vals)))
                 if not args.smoke and steps >= next_eval and steps < args.steps:
+                    save(root / "policy.npz", c, spec, params, steps)
                     report(32)
                     next_eval = (steps // args.eval_every + 1) * args.eval_every
             save(root / "policy.npz", c, spec, params, steps)
         if not args.smoke:
             report(100)
         log(complete=True)
+        exit_code = 0
     finally:
-        if run:
-            run.finish()
+        if run is not None:
+            run.finish(exit_code=exit_code)

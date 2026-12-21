@@ -82,7 +82,8 @@ def world_loss(c, world, critic, actor, target, batch, key):
             data["avail_actions"][1:, ..., 1:].float(),
             reduction="none",
         )
-        legal_loss = mean(legal.sum(-1), active)
+        stop_loss = legal[..., 0]
+        legal_loss = mean(torch.where(alive[1:], legal.sum(-1), stop_loss), active)
 
     # All variants train the critic and representation on the same detached
     # multi-step team returns. Keep the replay weighting separate from PPO.

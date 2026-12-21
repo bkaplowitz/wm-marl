@@ -229,6 +229,58 @@ def test_dead_smac_observation_cannot_update_encoder_biases(example):
         assert not grad.any()
 
 
+@pytest.mark.parametrize("survives", [True, False])
+def test_only_survivors_supervise_actions_beyond_stop(example, survives):
+    c, world, actor, critic, batch = example
+    c = replace(c, prediction="detached", replay_weighting="uniform")
+    batch = deepcopy(batch)
+    batch["rewards"] = torch.zeros_like(batch["agent_mask"], dtype=torch.float32)
+    batch["agent_mask"][1:] = survives
+    batch["avail_actions"][1:] = torch.tensor([not survives, survives, survives, False])
+    loss, _ = world_loss(c, world, critic, actor, None, batch, generator())
+    (grad,) = torch.autograd.grad(loss, world.legal[-1].bias)
+    if survives:
+        assert grad[0] < 0 and grad[1] < 0 and grad[2] > 0
+    else:
+        assert grad[0] > 0 and not grad[1:].any()
+
+
+@pytest.mark.parametrize("team_dead", [False, True])
+@torch.no_grad()
+def test_both_imagined_actions_bootstrap_the_team_return(example, team_dead):
+    class FixedHead(torch.nn.Module):
+        def __init__(self, logits):
+            super().__init__()
+            self.logits = logits
+
+        def forward(self, features):
+            return self.logits.expand(*features.shape[:-1], -1)
+
+    c, world, actor, critic, batch = example
+    c = replace(c, horizon=1, gamma=0.8, imag_action_samples=2, deterministic_mask=True)
+    world, critic = deepcopy(world), deepcopy(critic)
+    agents, actions = batch["avail_actions"].shape[-2:]
+    legal = torch.full((agents, actions - 1), -1.0)
+    if not team_dead:
+        legal[1:] = 1
+    world.legal = FixedHead(legal)
+    world.terminal = FixedHead(torch.zeros(1))
+    rewards = torch.zeros(agents, model.BINS)
+    rewards[0, model.BINS // 2 + 4] = 20
+    world.reward = FixedHead(rewards)
+    value = torch.zeros(model.BINS)
+    value[model.BINS // 2 + 8] = 20
+    critic.out = FixedHead(value)
+
+    data = rollout(c, world, actor, critic, batch, generator())
+    assert len(data["action"]) == 2
+    assert (data["actor_weight"] > 0).all()
+    expected = decode(rewards).mean()
+    if not team_dead:
+        expected += c.gamma * 0.5 * decode(value)
+    assert_close(data["target"], twohot_target(expected.expand_as(data["action"])))
+
+
 def test_team_death_stops_bootstrapping_and_future_loss_weights(example):
     c, world, actor, critic, batch = example
     c = replace(c, imag_action_samples=1)

@@ -62,6 +62,15 @@ def sample_imagination_actions(logp, illegal, key):
     return first, second, weights
 
 
+def _team_outcomes(world, features, next_live):
+    reward = decode(world.reward(features)).mean(-1, keepdim=True)
+    end = world.terminal(features)[..., 0].float().sigmoid().mean(-1, keepdim=True)
+    if world.legal is not None:
+        # Keep the reward into team death but stop all later credit.
+        end = torch.where(next_live.any(-1, keepdim=True), end, 1.0)
+    return reward, end
+
+
 @torch.no_grad()
 def rollout(c, world, actor, target_critic, batch, key):
     post = observe(c, world, batch, key, roots_only=True)
@@ -126,12 +135,7 @@ def rollout(c, world, actor, target_critic, batch, key):
                     key,
                     deterministic=c.deterministic_mask,
                 )
-            alt_reward = decode(world.reward(alt_outcome))
-            alt_end = world.terminal(alt_outcome)[..., 0].float().sigmoid().mean(
-                -1, keepdim=True
-            )
-            if world.legal is not None:
-                alt_end = torch.where(alt_live.any(-1, keepdim=True), alt_end, 1.0)
+            alt_reward, alt_end = _team_outcomes(world, alt_outcome, alt_live)
             alternative_states.append(alt_state)
             alternative_lives.append(alt_live)
             alternative_rewards.append(alt_reward)
@@ -147,11 +151,7 @@ def rollout(c, world, actor, target_critic, batch, key):
     # Only the action mask affects the next step. Batch all other heads across time.
     roster = torch.stack(roster)
     legal, illegal, actions, old = map(torch.stack, zip(*history))
-    rewards = decode(world.reward(features)).mean(-1, keepdim=True)
-    end = world.terminal(features)[..., 0].float().sigmoid().mean(-1, keepdim=True)
-    if world.legal is not None:
-        # Keep the reward into team death but stop all later credit.
-        end = torch.where(roster[1:].any(-1, keepdim=True), end, 1.0)
+    rewards, end = _team_outcomes(world, features, roster[1:])
     values = decode(critic_logits(c, target_critic, states, roster))
     targets = returns(
         c,
@@ -171,9 +171,8 @@ def rollout(c, world, actor, target_critic, batch, key):
         alt_next_values = decode(
             critic_logits(c, target_critic, alt_states, alt_lives)
         )
-        alt_target = torch.stack(alternative_rewards) + (
-            1 - torch.stack(alternative_ends)
-        ) * alt_lives * alt_next_values
+        alt_discount = c.gamma * (1 - torch.stack(alternative_ends))
+        alt_target = torch.stack(alternative_rewards) + alt_discount * alt_next_values
         alt_weight = torch.stack(alternative_weights)
         alt_actor_weight = weights * alt_weight * roster[:-1]
         states = torch.cat((states[:-1], states[:-1]), 0)

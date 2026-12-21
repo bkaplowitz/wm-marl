@@ -42,9 +42,11 @@ majepa-evaluate runs/mining-0/policy.npz --episodes 100
 ```
 
 Imagined PPO uses two actions per agent sampled without replacement by default.
-Set `--imag-action-samples 1` to use a single action. With two samples, only the
-first successor continues the imagined trajectory; the second uses its own
-reward and successor-value bootstrap for training.
+Set `--imag-action-samples 1` to use a single action. Only the first successor
+continues the trajectory. The second uses a one-step target with its own mean
+team reward and discounted successor value. Both actions retain team credit
+after an individual unit dies. See the [training review](docs/training-review.md)
+for the target equations and proposed sampling and replay ablations.
 
 Adam uses epsilon `1e-5` for the world model and `1e-8` for both actor and critic.
 
@@ -64,7 +66,11 @@ On CUDA, the first SIGReg backward pass compiles a fused FP32 kernel during warm
 
 `--dyn-weight` and `--rep-weight` scale the prior and posterior gradients of the same KL after a one-nat floor on the sum across factors. Defaults are 1 / factors and 0.1. Equal weights give one jointly differentiated KL. Set both to zero to omit it. `kl_active` measures the fraction of valid active transitions above the floor.
 
-`--deterministic-mask` thresholds predicted SMAC action availability at 0.5 during imagination. Replay roots and execution use the actual legal actions.
+In SMAC, the predicted probability of STOP being available gives the unit's
+survival probability. The model learns which other actions are available
+conditional on survival. `--deterministic-mask` thresholds
+these probabilities at 0.5 during imagination. Replay roots and execution use
+the actual legal actions.
 
 `--imagine-from-burn-in` also starts imagined rollouts from valid burn-in rows. With the default four-step burn-in, this gives 67 candidate starts per window instead of 63. Replay losses still exclude the first four rows.
 
@@ -97,7 +103,8 @@ The original SIGReg, SVReg, VCReg and VISReg weights were calibrated on nine SMA
 
 - `--smoke` runs 16 physical steps, one full-width update on a short sequence and a policy export. Use a fresh output directory per run.
 - Standard training counts physical transitions including 5,000 warm-up steps. The runner finishes the current worker batch and logs the actual count. It evaluates 32 episodes every 5,000 steps and 100 at the end. Results are win fractions for SMAC and summed team returns for Melting Pot.
-- The run directory contains `config.json`, `metrics.jsonl` and the final inference checkpoint `policy.npz`. For optional logging install the `tracking` extra and pass `--wandb-project NAME`.
+- The runner atomically replaces `policy.npz` before each scheduled evaluation and at the end of training. This inference export records the step count. Check `metrics.jsonl` for `"complete": true` to confirm the run finished. Settings are in `config.json`.
+- For optional logging install the `tracking` extra and pass `--wandb-project NAME`. The runner reports a nonzero exit code to W&B if training or evaluation raises an exception.
 - The CUDA learner uses fused Adam and captures the full update after three ordinary training updates. Pass `--no-graphs` for eager execution. CPU runs always use eager execution. Check `graph_active` at learner update 5 to verify capture.
 - The CLI enforces deterministic PyTorch algorithms with separate simulator, replay, policy, learner and evaluation RNG streams. Keep precision, GPU type, worker count and software fixed. Different devices or versions can produce different trajectories.
 - Run `python -m pytest tests/test_device_parity.py` to compare a fixed predictor update against CPU and check six seeded eager and captured updates, including optimizer states, in both FP32 and BF16 where supported.
