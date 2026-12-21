@@ -41,6 +41,11 @@ majepa-train --map coop_mining --seed 0 --steps 405000 --root runs/mining-0 \
 majepa-evaluate runs/mining-0/policy.npz --episodes 100
 ```
 
+Imagined PPO uses two actions per agent sampled without replacement by default.
+Set `--imag-action-samples 1` to use a single action. With two samples, only the
+first successor continues the imagined trajectory; the second uses its own
+reward and successor-value bootstrap for training.
+
 Adam uses epsilon `1e-5` for the world model and `1e-8` for both actor and critic.
 
 For the attention comparison use `--workers 8 --seed 0 --bf16` on 2s3z. Add `--separate-attention` to give reward, termination and availability their own copy of the joint predictor’s attention layers. Both paths receive the same action-conditioned inputs and live-agent mask. The initial weights match, then each copy trains on its own losses. The default shares attention.

@@ -8,7 +8,7 @@ import torch
 
 from majepa.config import Config
 from majepa.models.predictive import BINS, initialize
-from majepa.training.imagination import imagined_mask
+from majepa.training.imagination import imagined_mask, sample_imagination_actions
 from majepa.training.learner import Learner
 from majepa.training.losses import (
     decode,
@@ -144,6 +144,53 @@ def test_smac_stop_and_noop_are_exclusive_and_death_is_absorbing():
     )
     np.testing.assert_array_equal(mask, [[0, 1, 0], [1, 0, 0], [1, 0, 0]])
     np.testing.assert_array_equal(live, [True, False, False])
+
+
+def test_two_imagined_actions_are_distinct_and_correct_joint_proposal():
+    probabilities = torch.tensor([[0.8, 0.2, 0.0], [0.6, 0.4, 0.0], [0, 0, 1]])
+    probabilities = probabilities.expand(4096, -1, -1)
+    logp = probabilities.log().masked_fill(probabilities == 0, -torch.inf)
+    illegal = probabilities == 0
+    first, second, weight = sample_imagination_actions(
+        logp, illegal, torch.Generator().manual_seed(19)
+    )
+    assert torch.all(first[:, :2] != second[:, :2])
+    torch.testing.assert_close(first[:, 2], torch.full((4096,), 2))
+    torch.testing.assert_close(second[:, 2], torch.full((4096,), 2))
+    torch.testing.assert_close(weight[:, 2], torch.zeros(4096))
+    per_agent = torch.where(
+        second[:, :2] == 0,
+        torch.tensor([4.0, 1.5]),
+        torch.tensor([0.25, 2 / 3]),
+    )
+    torch.testing.assert_close(weight[:, 0], per_agent.prod(-1))
+    torch.testing.assert_close(weight[:, 1], weight[:, 0])
+    assert torch.all(first[:, :2] < 2) and torch.all(second[:, :2] < 2)
+
+    probabilities = torch.tensor([0.5, 0.3, 0.2]).expand(4096, 1, -1)
+    logp = probabilities.log()
+    first, second, weight = sample_imagination_actions(
+        logp, torch.zeros_like(logp, dtype=torch.bool), torch.Generator().manual_seed(20)
+    )
+    marginal = torch.tensor([19 / 56, 3 / 8, 2 / 7])
+    torch.testing.assert_close(
+        torch.bincount(second.flatten(), minlength=3) / 4096,
+        marginal,
+        atol=0.025,
+        rtol=0,
+    )
+    torch.testing.assert_close(
+        weight.flatten(),
+        (torch.tensor([0.5, 0.3, 0.2]) / marginal)[second.flatten()],
+        atol=1e-6,
+        rtol=1e-6,
+    )
+
+
+@pytest.mark.parametrize("samples", [0, 3])
+def test_config_rejects_unsupported_imagined_action_sample_count(samples):
+    with pytest.raises(ValueError, match="imag_action_samples must be 1 or 2"):
+        Config(imag_action_samples=samples)
 
 
 def test_embedding_targets_are_stopped_and_factor_mean_uses_the_joint_free_bit():

@@ -132,7 +132,7 @@ def test_empty_team_attention_is_finite(example):
 @torch.no_grad()
 def test_imagined_embedding_enters_the_same_reader_as_real_observations(example, bf16):
     c, world, actor, critic, batch = example
-    c = replace(c, burn=1, length=c.sequence - 1)
+    c = replace(c, burn=1, length=c.sequence - 1, imag_action_samples=1)
     dtype = torch.bfloat16 if bf16 else torch.float32
     rng = generator()
     with torch.autocast("cpu", dtype=torch.bfloat16, enabled=bf16):
@@ -231,6 +231,7 @@ def test_dead_smac_observation_cannot_update_encoder_biases(example):
 
 def test_team_death_stops_bootstrapping_and_future_loss_weights(example):
     c, world, actor, critic, batch = example
+    c = replace(c, imag_action_samples=1)
     world = deepcopy(world)
     with torch.no_grad():
         # Force all living units to die in the first imagined transition.

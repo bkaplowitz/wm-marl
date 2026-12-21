@@ -32,6 +32,7 @@ class Config:
     batch_size: int = 16
     horizon: int = 4
     epochs: int = 5
+    imag_action_samples: int = 2
     gamma: float = 0.99
     lam: float = 0.95
     ema: float = 0.01
@@ -55,6 +56,8 @@ class Config:
             raise ValueError(f"Unknown replay weighting: {self.replay_weighting}")
         if self.prediction not in PREDICTIONS:
             raise ValueError(f"Unknown prediction objective: {self.prediction}")
+        if self.imag_action_samples not in (1, 2):
+            raise ValueError("imag_action_samples must be 1 or 2")
         if self.two_step and (self.prediction != "ema" or self.length < 3):
             raise ValueError("Two-step prediction requires EMA targets and at least three rows")
         for weight in (self.dyn_weight, self.rep_weight):

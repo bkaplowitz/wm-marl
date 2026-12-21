@@ -27,6 +27,13 @@ def train(argv=None):
     p.add_argument("--capacity", type=int, default=250000)
     p.add_argument("--eval-every", type=int, default=5000)
     p.add_argument(
+        "--imag-action-samples",
+        type=int,
+        choices=(1, 2),
+        default=Config.imag_action_samples,
+        help="One or two actions per agent in imagined PPO batches",
+    )
+    p.add_argument(
         "--replay-sampling",
         choices=SAMPLING,
         default="window",
@@ -110,6 +117,7 @@ def train(argv=None):
     try:
         config = Config(
             prediction=args.prediction,
+            imag_action_samples=args.imag_action_samples,
             two_step=args.two_step,
             imagine_from_burn_in=args.imagine_from_burn_in,
             deterministic_mask=args.deterministic_mask,
